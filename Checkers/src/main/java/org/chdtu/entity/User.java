@@ -28,7 +28,29 @@ public class User {
     private int losses = 0;
     private int draws = 0;
 
-    // Метод для оновлення статистики після гри
-    public void addWin() { this.wins++; this.rating += 25; }
-    public void addLoss() { this.losses++; this.rating -= 20; }
+    // --- НОВІ ПОЛЯ (додані для аватара та теми) ---
+
+    @Column(name = "avatar_path")
+    private String avatarPath; // Шлях до фото профілю
+
+    @Column(name = "favorite_theme")
+    private String favoriteTheme = "classic"; // Улюблена тема (за замовчуванням classic)
+
+    // --- МЕТОДИ СТАТИСТИКИ ---
+
+    public void addWin() {
+        this.wins++;
+        this.rating += 25;
+    }
+
+    public void addLoss() {
+        this.losses++;
+        // Рейтинг не може бути менше 0
+        this.rating = Math.max(0, this.rating - 20);
+    }
+
+    public void addDraw() {
+        this.draws++;
+        this.rating += 5;
+    }
 }

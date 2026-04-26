@@ -1,9 +1,17 @@
 package org.chdtu.controller;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import org.chdtu.entity.GameSession;
 import org.chdtu.model.CheckersData;
 import org.chdtu.model.CheckersMove;
+import org.chdtu.repository.GameSessionRepository;
 import org.chdtu.rules.*;
+import org.chdtu.service.UserService;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -12,57 +20,135 @@ import java.util.*;
 @RequestMapping("/api/game")
 public class GameController {
 
-    private CheckersData board = new CheckersData();
-    private int currentPlayer = CheckersData.RED; // 1 - Червоні, 3 - Чорні
-    private String currentModifier = "Класика";
+    @Autowired
+    private UserService userService;
 
-    // Список 7 унікальних модифікаторів для диплома
+    @Autowired
+    private GameSessionRepository gameSessionRepository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
     private final String[] modifiers = {
             "Втомлена дамка", "Мирні шашки", "Тил під захистом",
             "Важкі кроки", "Камікадзе", "Обмежений вибір", "Швидка коронація"
     };
 
-    @GetMapping("/board")
-    public int[][] getBoard() {
-        return board.getBoard();
-    }
-
     @PostMapping("/new")
-    public ResponseEntity<Map<String, Object>> createNewGame(@RequestParam String rules) {
-        // Вибір стратегії згідно з типом гри
-        RuleStrategy strategy;
-        switch (rules) {
-            case "International": strategy = new InternationalRuleStrategy(); break;
-            case "Brazilian": strategy = new BrazilianRuleStrategy(); break;
-            default: strategy = new BritishRuleStrategy(); break;
-        }
+    @Transactional
+    public ResponseEntity<?> createNewGame(@RequestParam String rules, @RequestParam Long redId) {
+        GameSession session = new GameSession();
+        session.setRedPlayerId(redId);
+        session.setRuleType(rules);
+        session.setCurrentPlayer(CheckersData.RED);
+        session.setModifier(modifiers[new Random().nextInt(modifiers.length)]);
 
-        board.setRuleStrategy(strategy);
+        CheckersData board = new CheckersData();
         board.setUpGame();
-        currentPlayer = CheckersData.RED;
 
-        // Рандомний вибір модифікатора
-        currentModifier = modifiers[new Random().nextInt(modifiers.length)];
+        session.setBoardState(board.getBoardAsDataString());
+        session.setActive(true);
+
+        // ВИКОРИСТОВУЄМО saveAndFlush для миттєвого запису
+        GameSession saved = gameSessionRepository.saveAndFlush(session);
 
         Map<String, Object> response = new HashMap<>();
-        response.put("modifier", currentModifier);
+        response.put("gameId", saved.getId());
+        response.put("modifier", saved.getModifier());
         response.put("board", board.getBoard());
         return ResponseEntity.ok(response);
     }
 
-    @PostMapping("/move")
-    public ResponseEntity<?> makeMove(@RequestBody CheckersMove move) {
-        // 1. Отримуємо всі легальні ходи з урахуванням ОБОВ'ЯЗКОВОГО БИТТЯ
-        CheckersMove[] legalMoves = board.getLegalMoves(currentPlayer);
+    @PostMapping("/join")
+    @Transactional
+    public ResponseEntity<?> joinGame(@RequestParam Long blackId) {
+        Optional<GameSession> sessionOpt = gameSessionRepository.findFirstByActiveTrueAndBlackPlayerIdIsNull();
 
-        // 2. Фільтрація для умови "Обмежений вибір"
-        if (currentModifier.equals("Обмежений вибір") && legalMoves != null && legalMoves.length > 1) {
-            List<CheckersMove> limited = new ArrayList<>(Arrays.asList(legalMoves));
-            Collections.shuffle(limited);
-            legalMoves = new CheckersMove[]{limited.get(0)}; // Залишаємо лише один випадковий хід
+        if (sessionOpt.isPresent()) {
+            GameSession session = sessionOpt.get();
+            session.setBlackPlayerId(blackId);
+            gameSessionRepository.saveAndFlush(session);
+
+            Map<String, Object> response = new HashMap<>();
+            response.put("gameId", session.getId());
+            response.put("status", "JOINED");
+            return ResponseEntity.ok(response);
+        } else {
+            return ResponseEntity.badRequest().body("Немає доступних ігор для приєднання");
+        }
+    }
+
+    @GetMapping("/moves")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> getAvailableMoves(@RequestParam Long gameId, @RequestParam int row, @RequestParam int col) {
+        entityManager.clear(); // Очищуємо кеш перед читанням
+        Optional<GameSession> sessionOpt = gameSessionRepository.findById(gameId);
+        if (sessionOpt.isEmpty()) return ResponseEntity.notFound().build();
+
+        GameSession session = sessionOpt.get();
+        CheckersData board = new CheckersData();
+        board.loadFromDataString(session.getBoardState());
+        board.setRuleStrategy(getStrategy(session.getRuleType()));
+
+        int piece = board.pieceAt(row, col);
+        int currentPlayer = session.getCurrentPlayer();
+
+        if (piece == CheckersData.EMPTY ||
+                (currentPlayer == CheckersData.RED && piece > 2) ||
+                (currentPlayer == CheckersData.BLACK && piece <= 2)) {
+            return ResponseEntity.ok(Collections.emptyList());
         }
 
-        // 3. Перевірка, чи є запропонований хід у списку дозволених
+        CheckersMove[] allLegalMoves = board.getLegalMoves(currentPlayer);
+        List<CheckersMove> filteredMoves = new ArrayList<>();
+        if (allLegalMoves != null) {
+            for (CheckersMove m : allLegalMoves) {
+                if (m.fromRow == row && m.fromCol == col) filteredMoves.add(m);
+            }
+        }
+        return ResponseEntity.ok(filteredMoves);
+    }
+
+    @GetMapping("/status/{gameId}")
+    @Transactional(readOnly = true)
+    public ResponseEntity<?> getGameStatus(@PathVariable Long gameId) {
+        entityManager.clear(); // КЛЮЧОВИЙ МОМЕНТ: Андрій побачить свіжі дані з бази
+        Optional<GameSession> sessionOpt = gameSessionRepository.findById(gameId);
+        if (sessionOpt.isEmpty()) return ResponseEntity.notFound().build();
+
+        GameSession session = sessionOpt.get();
+        CheckersData board = new CheckersData();
+        board.loadFromDataString(session.getBoardState());
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("board", board.getBoard());
+        response.put("currentPlayer", session.getCurrentPlayer());
+        response.put("modifier", session.getModifier());
+        response.put("blackPlayerId", session.getBlackPlayerId());
+        response.put("active", session.isActive());
+
+        // Забороняємо браузеру кешувати статус
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noCache().mustRevalidate())
+                .body(response);
+    }
+
+    @PostMapping("/move/{gameId}")
+    @Transactional
+    public ResponseEntity<?> makeMove(@PathVariable Long gameId, @RequestBody CheckersMove move) {
+        Optional<GameSession> sessionOpt = gameSessionRepository.findById(gameId);
+        if (sessionOpt.isEmpty()) return ResponseEntity.notFound().build();
+
+        GameSession session = sessionOpt.get();
+        if (!session.isActive()) return ResponseEntity.badRequest().body("Гра вже завершена");
+
+        CheckersData board = new CheckersData();
+        board.loadFromDataString(session.getBoardState());
+        board.setRuleStrategy(getStrategy(session.getRuleType()));
+
+        int currentPlayer = session.getCurrentPlayer();
+        CheckersMove[] legalMoves = board.getLegalMoves(currentPlayer);
+
         boolean isLegal = false;
         if (legalMoves != null) {
             for (CheckersMove lm : legalMoves) {
@@ -74,67 +160,55 @@ public class GameController {
             }
         }
 
-        if (!isLegal) {
-            return ResponseEntity.badRequest().body("Цей хід заборонено! (Можливо, ви зобов'язані бити)");
-        }
+        if (!isLegal) return ResponseEntity.badRequest().body("Хід заборонено!");
 
-        // 4. Додаткова логіка модифікаторів перед виконанням ходу
-        int piece = board.pieceAt(move.fromRow, move.fromCol);
-
-        // Тил під захистом: заборона ходу назад для простих шашок
-        if (currentModifier.equals("Тил под захистом") && (piece == 1 || piece == 3)) {
-            if (currentPlayer == CheckersData.RED && move.toRow > move.fromRow)
-                return ResponseEntity.badRequest().body("Тил під захистом: назад не можна!");
-            if (currentPlayer == CheckersData.BLACK && move.toRow < move.fromRow)
-                return ResponseEntity.badRequest().body("Тил під захистом: назад не можна!");
-        }
-
-        // Важкі кроки: дамка ходить лише на 1 клітинку (якщо не б'є)
-        if (currentModifier.equals("Важкі кроки") && (piece == 2 || piece == 4)) {
-            if (Math.abs(move.fromRow - move.toRow) > 1 && !move.isJump())
-                return ResponseEntity.badRequest().body("Важкі кроки: дамка ходить лише на 1 клітинку!");
-        }
-
-        // 5. Виконання ходу
         board.makeMove(move);
+        processModifiersAfterMove(board, move, session.getModifier(), currentPlayer);
 
-        // 6. Спеціальна логіка після ходу
-
-        // Камікадзе: шашка зникає після взяття
-        if (currentModifier.equals("Камікадзе") && move.isJump()) {
-            board.setPieceAt(move.toRow, move.toCol, 0);
-        }
-
-        // Швидка коронація: дамка з'являється раніше
-        if (currentModifier.equals("Швидка коронація")) {
-            if (currentPlayer == CheckersData.RED && move.toRow == 1) board.setPieceAt(move.toRow, move.toCol, 2);
-            if (currentPlayer == CheckersData.BLACK && move.toRow == 6) board.setPieceAt(move.toRow, move.toCol, 4);
-        }
-
-        // 7. Перевірка на серію стрибків (крім умови "Втомлена дамка")
-        if (move.isJump() && !currentModifier.equals("Втомлена дамка")) {
+        if (move.isJump() && !"Втомлена дамка".equals(session.getModifier())) {
             CheckersMove[] nextJumps = board.getLegalJumpsFrom(currentPlayer, move.toRow, move.toCol);
-            if (nextJumps != null) {
-                return ResponseEntity.ok(createResponse(board.getBoard(), "CONTINUE_JUMP"));
+            if (nextJumps != null && nextJumps.length > 0) {
+                session.setBoardState(board.getBoardAsDataString());
+                gameSessionRepository.saveAndFlush(session);
+
+                Map<String, Object> jumpRes = new HashMap<>();
+                jumpRes.put("board", board.getBoard());
+                jumpRes.put("status", "CONTINUE_JUMP");
+                return ResponseEntity.ok(jumpRes);
             }
         }
 
-        // 8. Передача ходу та перевірка на перемогу
-        currentPlayer = (currentPlayer == CheckersData.RED) ? CheckersData.BLACK : CheckersData.RED;
+        session.setCurrentPlayer(currentPlayer == CheckersData.RED ? CheckersData.BLACK : CheckersData.RED);
 
-        if (board.getLegalMoves(currentPlayer) == null) {
-            String winner = (currentPlayer == CheckersData.RED) ? "BLACK" : "RED";
-            return ResponseEntity.ok(createResponse(board.getBoard(), "WINNER_" + winner));
+        if (board.getLegalMoves(session.getCurrentPlayer()) == null) {
+            String winnerColor = (session.getCurrentPlayer() == CheckersData.RED) ? "BLACK" : "RED";
+            updateFinalStatistics(session, winnerColor);
+            session.setActive(false);
         }
 
-        return ResponseEntity.ok(createResponse(board.getBoard(), "SUCCESS"));
+        session.setBoardState(board.getBoardAsDataString());
+        gameSessionRepository.saveAndFlush(session);
+
+        return ResponseEntity.ok(Map.of("board", board.getBoard(), "status", "SUCCESS"));
     }
 
-    private Map<String, Object> createResponse(int[][] boardData, String status) {
-        Map<String, Object> response = new HashMap<>();
-        response.put("board", boardData);
-        response.put("status", status);
-        response.put("modifier", currentModifier);
-        return response;
+    private void updateFinalStatistics(GameSession session, String winnerColor) {
+        if (winnerColor.equals("RED")) {
+            userService.updateStats(session.getRedPlayerId(), session.getBlackPlayerId());
+        } else {
+            userService.updateStats(session.getBlackPlayerId(), session.getRedPlayerId());
+        }
+    }
+
+    private RuleStrategy getStrategy(String type) {
+        if ("International".equals(type)) return new InternationalRuleStrategy();
+        if ("Brazilian".equals(type)) return new BrazilianRuleStrategy();
+        return new BritishRuleStrategy();
+    }
+
+    private void processModifiersAfterMove(CheckersData board, CheckersMove move, String mod, int player) {
+        if ("Камікадзе".equals(mod) && move.isJump()) {
+            board.setPieceAt(move.toRow, move.toCol, CheckersData.EMPTY);
+        }
     }
 }

@@ -3,48 +3,138 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Checkers Web Professional</title>
+    <title>Checkers Web Professional | Diplom Project</title>
     <style>
-        body { background-color: #0f3460; color: white; font-family: Arial, sans-serif; display: flex; margin: 0; }
-        #sidebar { width: 300px; padding: 20px; background: #1a1a2e; border-right: 2px solid #e94560; height: 100vh; }
-        #game-area { flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0f0f1b; }
-        canvas { border: 5px solid #e94560; background-color: #333; box-shadow: 0 0 20px rgba(0,0,0,0.5); cursor: pointer; }
-        .panel { margin-bottom: 20px; padding: 15px; background: #16213e; border-radius: 8px; }
-        button { background: #e94560; color: white; border: none; padding: 10px 15px; cursor: pointer; border-radius: 4px; width: 100%; }
-        button:hover { background: #ff4d6d; }
-        select, input { width: 100%; padding: 8px; margin: 5px 0; border-radius: 4px; border: none; }
-        #special-condition { background: #e94560; padding: 10px; margin-top: 10px; font-weight: bold; border-radius: 4px; display: none; }
+        body { background-color: #0f3460; color: white; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; display: flex; margin: 0; overflow: hidden; }
+        #sidebar { width: 320px; padding: 20px; background: #1a1a2e; border-right: 2px solid #e94560; height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; overflow-y: auto; }
+        #game-area { flex-grow: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0f0f1b; position: relative; }
+
+        canvas { border: 5px solid #e94560; background-color: #333; box-shadow: 0 0 30px rgba(233, 69, 96, 0.3); cursor: pointer; transition: all 0.5s ease; }
+
+        .panel { margin-bottom: 15px; padding: 15px; background: #16213e; border-radius: 8px; border-left: 4px solid #e94560; }
+        h3 { margin-top: 0; color: #e94560; font-size: 1.1em; text-transform: uppercase; letter-spacing: 1px; }
+
+        /* Стилі Профілю та Аватара */
+        .profile-container { display: flex; align-items: center; gap: 15px; margin-top: 10px; }
+        .avatar-wrapper { position: relative; width: 60px; height: 60px; cursor: pointer; }
+        #user-avatar { width: 100%; height: 100%; border-radius: 50%; border: 2px solid #00fff2; object-fit: cover; transition: 0.3s; }
+        .avatar-wrapper:hover #user-avatar { filter: brightness(0.7); }
+        .avatar-wrapper::after { content: '✎'; position: absolute; bottom: 0; right: 0; background: #e94560; border-radius: 50%; width: 20px; height: 20px; display: flex; align-items: center; justify-content: center; font-size: 12px; }
+
+        #player-color-dot { width: 12px; height: 12px; border-radius: 50%; background: #555; border: 1px solid white; display: inline-block; margin-right: 5px; }
+        .stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; font-size: 13px; color: #bdc3c7; }
+        .rating-badge { font-size: 1.2em; font-weight: bold; color: #00fff2; display: block; margin-top: 2px; }
+
+        /* Таблиця лідерів */
+        .leaderboard-table { width: 100%; font-size: 12px; border-collapse: collapse; margin-top: 10px; }
+        .leaderboard-table th { text-align: left; color: #e94560; border-bottom: 1px solid #2c3e50; padding-bottom: 5px; }
+        .leaderboard-table td { padding: 5px 0; border-bottom: 1px solid #1a1a2e; }
+        .mini-avatar { width: 18px; height: 18px; border-radius: 50%; vertical-align: middle; margin-right: 5px; }
+
+        /* Кнопки та інпути */
+        button { background: #e94560; color: white; border: none; padding: 12px 15px; cursor: pointer; border-radius: 4px; width: 100%; font-weight: bold; transition: 0.3s; margin-bottom: 5px; }
+        button:hover { background: #ff4d6d; transform: translateY(-2px); box-shadow: 0 5px 15px rgba(233, 69, 96, 0.4); }
+        .btn-join { background: #2ecc71; }
+        .btn-join:hover { background: #27ae60; box-shadow: 0 5px 15px rgba(46, 204, 113, 0.4); }
+
+        select, input { width: 100%; padding: 10px; margin: 5px 0; border-radius: 4px; border: 1px solid #1a1a2e; background: #0f3460; color: white; box-sizing: border-box; }
+
+        #special-condition { background: #e94560; padding: 12px; margin-top: 10px; font-weight: bold; border-radius: 4px; text-align: center; display: none; font-size: 14px; }
+        #status-message { margin-top: 15px; padding: 10px; border-radius: 4px; background: rgba(0, 255, 242, 0.1); text-align: center; min-height: 50px; display: flex; align-items: center; justify-content: center; font-size: 14px; border: 1px solid rgba(0, 255, 242, 0.2); }
+
+        #tooltip { display: none; position: absolute; background: #1a1a2e; color: #bdc3c7; padding: 12px; border: 1px solid #e94560; border-radius: 6px; font-size: 13px; z-index: 1000; width: 220px; pointer-events: none; box-shadow: 0 10px 20px rgba(0,0,0,0.5); }
     </style>
 </head>
 <body>
 
 <div id="sidebar">
     <div class="panel" id="auth-section">
-        <h3>Реєстрація</h3>
-        <input type="text" id="reg-username" placeholder="Логін">
+        <h3>Вхід в систему</h3>
+        <input type="text" id="reg-username" placeholder="Ваш нікнейм">
         <input type="password" id="reg-password" placeholder="Пароль">
-        <button onclick="handleRegister()">Зареєструватися</button>
-        <p id="reg-message" style="font-size: 12px; color: #00fff2;"></p>
+        <button onclick="handleRegister()">УВІЙТИ / СТВОРИТИ</button>
+        <p id="reg-message" style="font-size: 11px; margin-top: 5px; color: #00fff2; text-align: center;"></p>
     </div>
 
     <div class="panel">
-        <div id="user-info">Користувач: Олег (1200)</div>
-        <hr>
-        <label>Тип гри:</label>
-        <select id="rule-select">
-            <option value="British">British (8x8)</option>
-            <option value="Brazilian">Brazilian (8x8)</option>
-            <option value="International">International (10x10)</option>
-        </select>
-        <button onclick="startNewGame()" style="margin-top: 10px;">Нова гра</button>
-        <div id="special-condition">Умова: Класика</div>
-        <div id="status-message" style="margin-top: 15px; color: #00fff2;">Очікування...</div>
+        <h3>Мій Профіль</h3>
+        <div class="profile-container">
+            <div class="avatar-wrapper" onclick="document.getElementById('avatar-input').click()" title="Змінити аватар">
+                <img id="user-avatar" src="https://ui-avatars.com/api/?name=User&background=random" alt="Avatar">
+                <input type="file" id="avatar-input" style="display:none" accept="image/*" onchange="uploadAvatar(this)">
+            </div>
+            <div>
+                <div style="display:flex; align-items:center;">
+                    <div id="player-color-dot"></div>
+                    <strong id="player-name">Гість</strong>
+                </div>
+                <span id="player-rating" class="rating-badge">1200 ELO</span>
+            </div>
+        </div>
+        <div class="stats-grid">
+            <div>Виграші: <span id="player-wins" style="color: #2ecc71;">0</span></div>
+            <div>Програші: <span id="player-losses" style="color: #e74c3c;">0</span></div>
+        </div>
     </div>
+
+    <div class="panel">
+        <h3>🏆 Топ Гравців</h3>
+        <table class="leaderboard-table">
+            <thead>
+            <tr>
+                <th>#</th>
+                <th>Гравець</th>
+                <th style="text-align:right">ELO</th>
+            </tr>
+            </thead>
+            <tbody id="leaderboard-body">
+            </tbody>
+        </table>
+    </div>
+
+    <div class="panel">
+        <h3>Налаштування</h3>
+        <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 10px;">
+            <span style="font-size: 13px; flex-grow: 1;">Музика:</span>
+            <button id="music-toggle" onclick="toggleMusic()" style="width: 60px; padding: 5px; margin: 0; font-size: 11px;">ВКЛ</button>
+        </div>
+        <div style="display: flex; gap: 10px; align-items: center; margin-bottom: 10px;">
+            <span style="font-size: 13px; flex-grow: 1;">Тема:</span>
+            <select id="theme-select" onchange="updateFavoriteTheme(this.value)" style="width: 120px; margin: 0; padding: 5px; font-size: 12px;">
+                <option value="classic">Класична</option>
+                <option value="cyber">Неон</option>
+                <option value="wood">Дерево</option>
+            </select>
+        </div>
+        <div style="display: flex; gap: 10px; align-items: center;">
+            <span style="font-size: 13px; flex-grow: 1;">Підказки:</span>
+            <input type="checkbox" id="show-hints" checked onchange="toggleHints()" style="width: 18px; height: 18px; margin: 0;">
+        </div>
+    </div>
+
+    <div class="panel">
+        <h3>Гра</h3>
+        <select id="rule-select">
+            <option value="British" data-info="8х8. Бити обов'язково.">British (8x8)</option>
+            <option value="Brazilian" data-info="8х8. Дамки літають.">Brazilian (8x8)</option>
+            <option value="International" data-info="10х10. Велика дошка.">International (10x10)</option>
+        </select>
+        <button onclick="startNewGame()">СТВОРИТИ (RED)</button>
+        <button onclick="joinGame()" class="btn-join">ПРИЄДНАТИСЯ (BLACK)</button>
+
+        <div id="special-condition">Умова: Класика</div>
+        <div id="status-message">Авторизуйтесь, щоб почати</div>
+    </div>
+
+    <div style="flex-grow: 1;"></div>
+    <div style="font-size: 10px; color: #444; text-align: center; padding-bottom: 5px;">Diplom Project © 2026 | Oleg's Engine</div>
 </div>
 
 <div id="game-area">
     <canvas id="checkersCanvas" width="600" height="600"></canvas>
 </div>
+
+<div id="tooltip"></div>
 
 <script src="js/game.js"></script>
 </body>
