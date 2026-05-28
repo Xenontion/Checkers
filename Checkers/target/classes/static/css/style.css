@@ -1,58 +1,125 @@
 :root {
-    --bg-color: #1a1a2e;
-    --panel-color: #16213e;
-    --accent-color: #e94560;
+    --bg-main: #0f0f1b;
+    --bg-sidebar: #1a1a2e;
+    --bg-panel: #16213e;
+    --accent: #e94560;
+    --highlight: #00fff2;
+    --text: #e2e2e2;
 }
+
+* { box-sizing: border-box; }
 
 body {
-    background-color: var(--bg-color);
-    color: #e2e2e2;
-    font-family: 'Segoe UI', sans-serif;
+    background-color: #0f3460 !important;
+    color: var(--text) !important;
+    font-family: 'Segoe UI', Tahoma, sans-serif !important;
     display: flex;
     margin: 0;
-    overflow: hidden;
+    min-height: 100vh;
+    overflow-x: hidden;
 }
 
-#ui-layer {
-    position: absolute;
-    top: 20px;
-    left: 20px;
-    background: var(--panel-color);
-    padding: 15px;
-    border-radius: 8px;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.5);
-}
-
-#game-container {
-    flex-grow: 1;
+/* ДЕСКТОП: Бокова панель зліва */
+#sidebar {
+    width: 320px;
+    padding: 20px;
+    background: var(--bg-sidebar);
+    border-right: 2px solid var(--accent);
+    height: 100vh;
+    overflow-y: auto;
+    flex-shrink: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+}
+
+#game-area {
+    flex-grow: 1;
+    display: flex;
     align-items: center;
+    justify-content: center;
+    background: var(--bg-main);
 }
 
+/* Панелі (картки) */
+.panel {
+    margin-bottom: 15px;
+    padding: 15px;
+    background: var(--bg-panel);
+    border-radius: 8px;
+    border-left: 4px solid var(--accent);
+    box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+}
+
+h3 {
+    margin-top: 0;
+    color: var(--accent);
+    text-transform: uppercase;
+    font-size: 1.1em;
+    letter-spacing: 1px;
+}
+
+/* КАНВАС */
 canvas {
-    background-color: #222;
-    border: 10px solid var(--panel-color);
-    border-radius: 4px;
+    border: 5px solid var(--accent);
+    background-color: #333;
+    box-shadow: 0 0 30px rgba(233, 69, 96, 0.3);
+    max-width: 95%;
+    height: auto;
+}
+
+/* МОБІЛЬНА АДАПТАЦІЯ (Рисунок 3.10) */
+@media screen and (max-width: 1100px) {
+    body {
+        flex-direction: column !important;
+        overflow-y: auto !important;
+    }
+
+    #game-area {
+        order: -1 !important; /* Дошка стає ПЕРШОЮ зверху */
+        width: 100% !important;
+        padding: 20px 0;
+        min-height: auto;
+    }
+
+    #sidebar {
+        width: 100% !important;
+        height: auto !important;
+        border-right: none;
+        border-top: 2px solid var(--accent);
+    }
+
+    canvas {
+        width: 95vw !important;
+    }
+}
+
+/* Красиві кнопки та інпути */
+button {
+    background: var(--accent);
+    color: white;
+    border: none;
+    padding: 12px;
     cursor: pointer;
+    border-radius: 4px;
+    width: 100%;
+    font-weight: bold;
+    transition: 0.3s;
+    margin-bottom: 5px;
 }
 
-#sidebar {
-    width: 250px;
-    background: var(--panel-color);
-    padding: 20px;
-    border-left: 1px solid #0f3460;
-    height: 100vh;
+button:hover {
+    background: #ff4d6d;
+    transform: translateY(-2px);
 }
 
-#move-history {
-    font-size: 14px;
-    color: #888;
-    max-height: 80%;
-    overflow-y: auto;
+select, input {
+    width: 100%;
+    padding: 10px;
+    margin: 5px 0;
+    border-radius: 4px;
+    background: #0f3460;
+    color: white;
+    border: 1px solid #1a1a2e;
 }
 
-.selected-sq {
-    outline: 3px solid #00fff2;
-}
+.rating-badge { font-size: 1.2em; font-weight: bold; color: var(--highlight); }

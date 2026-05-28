@@ -4,12 +4,10 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.security.servlet.SecurityAutoConfiguration;
 
-// Додаємо exclude, щоб Spring Security не блокував вхід в акаунт
 @SpringBootApplication(exclude = { SecurityAutoConfiguration.class })
 public class CheckersWebApplication {
 
     public static void main(String[] args) {
-        // Запуск Spring-контейнера
         SpringApplication.run(CheckersWebApplication.class, args);
 
         System.out.println("========================================");

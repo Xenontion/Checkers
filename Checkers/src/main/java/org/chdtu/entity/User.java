@@ -22,19 +22,17 @@ public class User {
     @Column(nullable = false)
     private String password;
 
-    private int rating = 1200; // Початковий рейтинг Ело
+    private int rating = 1200;
 
     private int wins = 0;
     private int losses = 0;
     private int draws = 0;
 
-    // --- НОВІ ПОЛЯ (додані для аватара та теми) ---
-
     @Column(name = "avatar_path")
-    private String avatarPath; // Шлях до фото профілю
+    private String avatarPath;
 
     @Column(name = "favorite_theme")
-    private String favoriteTheme = "classic"; // Улюблена тема (за замовчуванням classic)
+    private String favoriteTheme = "classic";
 
     // --- МЕТОДИ СТАТИСТИКИ ---
 

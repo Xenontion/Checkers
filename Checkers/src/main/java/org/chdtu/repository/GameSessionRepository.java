@@ -7,6 +7,5 @@ import java.util.Optional;
 
 @Repository
 public interface GameSessionRepository extends JpaRepository<GameSession, Long> {
-    // Знайти активну гру, де чекають другого гравця
     Optional<GameSession> findFirstByActiveTrueAndBlackPlayerIdIsNull();
 }

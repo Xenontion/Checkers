@@ -8,6 +8,7 @@ import org.chdtu.model.CheckersMove;
 import org.chdtu.repository.GameSessionRepository;
 import org.chdtu.rules.*;
 import org.chdtu.service.UserService;
+import org.chdtu.service.GameService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -26,6 +27,9 @@ public class GameController {
     @Autowired
     private GameSessionRepository gameSessionRepository;
 
+    @Autowired
+    private GameService gameService; // Інжектуємо наш сервіс із динамічною логікою розміру поля
+
     @PersistenceContext
     private EntityManager entityManager;
 
@@ -34,43 +38,50 @@ public class GameController {
             "Важкі кроки", "Камікадзе", "Обмежений вибір", "Швидка коронація"
     };
 
+    /**
+     * Створення нової гри з урахуванням обраної стратегії правил (8х8 або 10х10)
+     */
     @PostMapping("/new")
     @Transactional
     public ResponseEntity<?> createNewGame(@RequestParam String rules, @RequestParam Long redId) {
-        GameSession session = new GameSession();
-        session.setRedPlayerId(redId);
-        session.setRuleType(rules);
+        // 1. Делегуємо створення сесії сервісу, який правильно розраховує boardSize
+        GameSession session = gameService.createNewGame(rules, redId);
+
+        // 2. Додаємо випадковий ігровий модифікатор
         session.setCurrentPlayer(CheckersData.RED);
         session.setModifier(modifiers[new Random().nextInt(modifiers.length)]);
 
-        CheckersData board = new CheckersData();
-        board.setUpGame();
-
-        session.setBoardState(board.getBoardAsDataString());
-        session.setActive(true);
-
-        // ВИКОРИСТОВУЄМО saveAndFlush для миттєвого запису
+        // Візуально синхронізуємо зміни та зберігаємо в базу H2
         GameSession saved = gameSessionRepository.saveAndFlush(session);
+
+        // 3. Відновлюємо правильну матрицю (8х8 або 10х10) з рядка бази для відповіді клієнту
+        int[][] boardMatrix = gameService.deserializeBoard(saved.getBoardState());
 
         Map<String, Object> response = new HashMap<>();
         response.put("gameId", saved.getId());
         response.put("modifier", saved.getModifier());
-        response.put("board", board.getBoard());
+        response.put("board", boardMatrix); // Фронтенд отримає правильну довжину масиву
         return ResponseEntity.ok(response);
     }
 
+    /**
+     * Оновлено: приєднання другого гравця тепер повністю проходить через GameService,
+     * що гарантує цілісність даних та коректний стан дошки для Чорних.
+     */
     @PostMapping("/join")
     @Transactional
     public ResponseEntity<?> joinGame(@RequestParam Long blackId) {
+        // Шукаємо першу активну сесію, де ще немає другого гравця
         Optional<GameSession> sessionOpt = gameSessionRepository.findFirstByActiveTrueAndBlackPlayerIdIsNull();
 
         if (sessionOpt.isPresent()) {
             GameSession session = sessionOpt.get();
-            session.setBlackPlayerId(blackId);
-            gameSessionRepository.saveAndFlush(session);
+
+            // Викликаємо оновлений бізнес-метод сервісу
+            GameSession updatedSession = gameService.joinGame(session.getId(), blackId);
 
             Map<String, Object> response = new HashMap<>();
-            response.put("gameId", session.getId());
+            response.put("gameId", updatedSession.getId());
             response.put("status", "JOINED");
             return ResponseEntity.ok(response);
         } else {
@@ -81,13 +92,16 @@ public class GameController {
     @GetMapping("/moves")
     @Transactional(readOnly = true)
     public ResponseEntity<?> getAvailableMoves(@RequestParam Long gameId, @RequestParam int row, @RequestParam int col) {
-        entityManager.clear(); // Очищуємо кеш перед читанням
+        entityManager.clear(); // Очищуємо кеш перед читанням для мультиплеєра
         Optional<GameSession> sessionOpt = gameSessionRepository.findById(gameId);
         if (sessionOpt.isEmpty()) return ResponseEntity.notFound().build();
 
         GameSession session = sessionOpt.get();
-        CheckersData board = new CheckersData();
-        board.loadFromDataString(session.getBoardState());
+
+        // Створюємо динамічний об'єкт CheckersData на основі розміру збереженої плати
+        int[][] currentBoard = gameService.deserializeBoard(session.getBoardState());
+        CheckersData board = new CheckersData(currentBoard.length);
+        board.setBoard(currentBoard);
         board.setRuleStrategy(getStrategy(session.getRuleType()));
 
         int piece = board.pieceAt(row, col);
@@ -109,25 +123,28 @@ public class GameController {
         return ResponseEntity.ok(filteredMoves);
     }
 
+    /**
+     * Повернення поточного статусу та актуальної матриці поля без кешування браузером
+     */
     @GetMapping("/status/{gameId}")
     @Transactional(readOnly = true)
     public ResponseEntity<?> getGameStatus(@PathVariable Long gameId) {
-        entityManager.clear(); // КЛЮЧОВИЙ МОМЕНТ: Андрій побачить свіжі дані з бази
+        entityManager.clear(); // Ключовий момент для синхронізації ходів двох гравців
         Optional<GameSession> sessionOpt = gameSessionRepository.findById(gameId);
         if (sessionOpt.isEmpty()) return ResponseEntity.notFound().build();
 
         GameSession session = sessionOpt.get();
-        CheckersData board = new CheckersData();
-        board.loadFromDataString(session.getBoardState());
+
+        // Замість нью-хардкоду дістаємо чисту матрицю безпосередньо з десеріалізатора сервісу
+        int[][] boardMatrix = gameService.deserializeBoard(session.getBoardState());
 
         Map<String, Object> response = new HashMap<>();
-        response.put("board", board.getBoard());
+        response.put("board", boardMatrix); // Поле віддасться як 10х10 або 8х8
         response.put("currentPlayer", session.getCurrentPlayer());
         response.put("modifier", session.getModifier());
         response.put("blackPlayerId", session.getBlackPlayerId());
         response.put("active", session.isActive());
 
-        // Забороняємо браузеру кешувати статус
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noCache().mustRevalidate())
                 .body(response);
@@ -142,8 +159,10 @@ public class GameController {
         GameSession session = sessionOpt.get();
         if (!session.isActive()) return ResponseEntity.badRequest().body("Гра вже завершена");
 
-        CheckersData board = new CheckersData();
-        board.loadFromDataString(session.getBoardState());
+        // Відновлюємо правильний розмір об'єкта логіки
+        int[][] currentBoard = gameService.deserializeBoard(session.getBoardState());
+        CheckersData board = new CheckersData(currentBoard.length);
+        board.setBoard(currentBoard);
         board.setRuleStrategy(getStrategy(session.getRuleType()));
 
         int currentPlayer = session.getCurrentPlayer();
@@ -165,10 +184,13 @@ public class GameController {
         board.makeMove(move);
         processModifiersAfterMove(board, move, session.getModifier(), currentPlayer);
 
+        // Оновлено серіалізацію: тепер використовуємо уніфікований метод serializeBoard з нашого GameService
+        String serializedStr = serializeCustomBoard(board.getBoard());
+
         if (move.isJump() && !"Втомлена дамка".equals(session.getModifier())) {
             CheckersMove[] nextJumps = board.getLegalJumpsFrom(currentPlayer, move.toRow, move.toCol);
             if (nextJumps != null && nextJumps.length > 0) {
-                session.setBoardState(board.getBoardAsDataString());
+                session.setBoardState(serializedStr);
                 gameSessionRepository.saveAndFlush(session);
 
                 Map<String, Object> jumpRes = new HashMap<>();
@@ -186,7 +208,7 @@ public class GameController {
             session.setActive(false);
         }
 
-        session.setBoardState(board.getBoardAsDataString());
+        session.setBoardState(serializedStr);
         gameSessionRepository.saveAndFlush(session);
 
         return ResponseEntity.ok(Map.of("board", board.getBoard(), "status", "SUCCESS"));
@@ -200,9 +222,13 @@ public class GameController {
         }
     }
 
+    /**
+     * Безпечне визначення стратегії правил з ігноруванням регістру рядка (Case-Insensitive)
+     */
     private RuleStrategy getStrategy(String type) {
-        if ("International".equals(type)) return new InternationalRuleStrategy();
-        if ("Brazilian".equals(type)) return new BrazilianRuleStrategy();
+        if (type == null) return new BritishRuleStrategy();
+        if (type.equalsIgnoreCase("International")) return new InternationalRuleStrategy();
+        if (type.equalsIgnoreCase("Brazilian")) return new BrazilianRuleStrategy();
         return new BritishRuleStrategy();
     }
 
@@ -210,5 +236,21 @@ public class GameController {
         if ("Камікадзе".equals(mod) && move.isJump()) {
             board.setPieceAt(move.toRow, move.toCol, CheckersData.EMPTY);
         }
+    }
+
+    /**
+     * Утилітарний метод для поточної серіалізації ходів всередині контролера,
+     * який повністю дублює логіку роздільників нашого GameService (";" та ",").
+     */
+    private String serializeCustomBoard(int[][] board) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < board.length; i++) {
+            for (int j = 0; j < board[i].length; j++) {
+                sb.append(board[i][j]);
+                if (j < board[i].length - 1) sb.append(",");
+            }
+            if (i < board.length - 1) sb.append(";");
+        }
+        return sb.toString();
     }
 }
